@@ -19,7 +19,7 @@ function Login() {
             const res = await axios.post(`${API}/api/auth/login`, { username, password })
             localStorage.setItem('token', res.data.token)
             localStorage.setItem('user', JSON.stringify(res.data.user))
-            navigate('/')
+            navigate('/home')
         }
         catch (err) {
             console.log(err)
@@ -30,39 +30,50 @@ function Login() {
 
     return (
         <div className="auth-page">
-            <div className="auth-box">
-                <h1>Welcome back</h1>
-                <p>Login to your ImageGen account</p>
-
-                {error && <div className="error-msg">{error}</div>}
-
-                <div className="form-group">
-                    <label>Username</label>
-                    <input
-                        type="text"
-                        placeholder="enter username"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                    />
+            <div className="auth-visual">
+                <div className="auth-brand">IMAGINE <span>THAT</span></div>
+                <div className="auth-visual-copy">
+                    <h2>CREATE VISUALS THAT <em>SELL</em></h2>
+                    <p>AI visual creation for jewelry brands — fast, brand-ready, and built for production.</p>
                 </div>
+            </div>
 
-                <div className="form-group">
-                    <label>Password</label>
-                    <input
-                        type="password"
-                        placeholder="enter password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
-                    />
-                </div>
+            <div className="auth-panel">
+                <div className="auth-box">
+                    <div className="eyebrow">Welcome back</div>
+                    <h1>SIGN IN</h1>
+                    <p>Access your Imagine That workspace</p>
 
-                <button className="btn-primary" onClick={handleLogin} disabled={loading}>
-                    {loading ? "logging in..." : "Login"}
-                </button>
+                    {error && <div className="error-msg">{error}</div>}
 
-                <div className="auth-link">
-                    Don't have an account? <a onClick={() => navigate('/register')}>Register</a>
+                    <div className="form-group">
+                        <label>Username</label>
+                        <input
+                            type="text"
+                            placeholder="enter username"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value)}
+                        />
+                    </div>
+
+                    <div className="form-group">
+                        <label>Password</label>
+                        <input
+                            type="password"
+                            placeholder="enter password"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+                        />
+                    </div>
+
+                    <button className="btn-primary full" onClick={handleLogin} disabled={loading}>
+                        {loading ? "Signing in..." : "Sign in"}
+                    </button>
+
+                    <div className="auth-link">
+                        Don't have an account? <a onClick={() => navigate('/register')}>Register</a>
+                    </div>
                 </div>
             </div>
         </div>

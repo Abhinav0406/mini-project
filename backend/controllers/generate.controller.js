@@ -14,25 +14,49 @@ const stylePrompts = {
     "cinematic": "cinematic, movie still, dramatic lighting, anamorphic lens"
 }
 
+// UI mode presets — prompt guidance only (not full pipelines)
+const modePrompts = {
+    "on-model": "jewelry product worn on a model, natural pose, realistic skin, studio beauty lighting",
+    "background-change": "same jewelry product, replace background cleanly, preserve subject edges",
+    "edit-angle": "same jewelry product from a new camera angle, consistent materials and proportions",
+    "remove-objects": "remove unwanted objects from the scene, keep the jewelry subject intact",
+    "add-brand-logo": "tastefully add brand logo placement, premium advertising composition",
+    "universal-prompt": ""
+}
+
 async function startGeneration(req, res) {
-    const { prompt, style, ai_model, input_image_url } = req.body
+    const {
+        prompt,
+        style,
+        ai_model,
+        input_image_url,
+        reference_image_url,
+        generation_mode,
+        project_id
+    } = req.body
     const userId = req.user.id
 
     if (!prompt || !ai_model) {
         return res.status(400).json({ mes: "prompt and ai_model are required" })
     }
 
+    const mode = generation_mode || "universal-prompt"
+    const modeModifier = modePrompts[mode] || ""
     const styleModifier = stylePrompts[style] || ""
-    const finalPrompt = styleModifier ? `${prompt}, ${styleModifier}` : prompt
+    const parts = [prompt, modeModifier, styleModifier].filter(Boolean)
+    const finalPrompt = parts.join(", ")
 
     const { data: job, error } = await supabase
         .from('generation_jobs')
         .insert([{
             user_id: userId,
+            project_id: project_id || null,
             prompt: prompt,
             style: style || "none",
+            generation_mode: mode,
             ai_model: ai_model,
             input_image_url: input_image_url || null,
+            reference_image_url: reference_image_url || null,
             status: 'processing'
         }])
         .select()
@@ -51,27 +75,34 @@ async function startGeneration(req, res) {
 
 async function runGeneration(jobId, prompt, aiModel, inputImageUrl, userId) {
     try {
-        let outputUrl = ""
+        let permanentUrl = ""
 
-        if (aiModel === "fal-ai") {
-            outputUrl = await callFalAI(prompt, inputImageUrl)
-        }
-        else if (aiModel === "replicate") {
-            outputUrl = await callReplicate(prompt, inputImageUrl)
-        }
-        else if (aiModel === "stability-ai") {
-            outputUrl = await callStabilityAI(prompt)
-        }
-        else if (aiModel === "dall-e") {
-            outputUrl = await callDallE(prompt)
+        // Cloudflare Workers AI returns base64 JPEG — upload once to R2
+        if (aiModel === "workers-ai") {
+            const base64 = await callWorkersAI(prompt)
+            permanentUrl = await base64ToR2(base64, `outputs/${userId}/${jobId}.jpg`, 'image/jpeg')
         }
         else {
-            throw new Error("unknown ai model: " + aiModel)
-        }
+            let outputUrl = ""
 
-        // save output to r2
-        const r2Key = `outputs/${userId}/${jobId}.png`
-        const permanentUrl = await downloadAndUploadToR2(outputUrl, r2Key)
+            if (aiModel === "fal-ai") {
+                outputUrl = await callFalAI(prompt, inputImageUrl)
+            }
+            else if (aiModel === "replicate") {
+                outputUrl = await callReplicate(prompt, inputImageUrl)
+            }
+            else if (aiModel === "stability-ai") {
+                outputUrl = await callStabilityAI(prompt)
+            }
+            else if (aiModel === "dall-e") {
+                outputUrl = await callDallE(prompt)
+            }
+            else {
+                throw new Error("unknown ai model: " + aiModel)
+            }
+
+            permanentUrl = await downloadAndUploadToR2(outputUrl, `outputs/${userId}/${jobId}.png`)
+        }
 
         await supabase
             .from('generation_jobs')
@@ -104,6 +135,45 @@ async function getStatus(req, res) {
 }
 
 // --- AI callers ---
+
+/**
+ * Cloudflare Workers AI — Flux.1 Schnell (free tier: ~10k Neurons/day)
+ * REST: POST /accounts/{id}/ai/run/@cf/black-forest-labs/flux-1-schnell
+ * Body: { prompt, steps? } — seed is rejected by the live schema; max steps = 8
+ * Returns: base64 JPEG string
+ * Note: text-to-image only — input product photos steer the prompt, not img2img
+ */
+async function callWorkersAI(prompt) {
+    const accountId = process.env.CF_ACCOUNT_ID
+    const token = process.env.CF_API_TOKEN
+
+    if (!accountId || !token || token.includes('paste_your')) {
+        throw new Error('CF_ACCOUNT_ID and CF_API_TOKEN required for Workers AI — create a token with Workers AI Edit permission')
+    }
+
+    // Cloudflare schema: prompt maxLength 2048
+    const safePrompt = String(prompt).slice(0, 2048)
+
+    const response = await axios.post(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
+        { prompt: safePrompt, steps: 8 },
+        {
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            timeout: 120000
+        }
+    )
+
+    const image = response.data?.result?.image
+    if (!image) {
+        const errMsg = response.data?.errors?.[0]?.message || 'Workers AI returned no image'
+        throw new Error(errMsg)
+    }
+
+    return image
+}
 
 async function callFalAI(prompt, inputImageUrl) {
     const body = { prompt, num_images: 1 }

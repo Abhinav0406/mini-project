@@ -1,14 +1,24 @@
+/*
+ * Tokens are defined in src/styles/tokens.css — imported in main.jsx.
+ * This file keeps only global resets and keyframes.
+ */
+
 * {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
 }
 
+html, body, #root {
+    min-height: 100%;
+}
+
 body {
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    background-color: #0f0f0f;
-    color: #f0f0f0;
-    min-height: 100vh;
+    font-family: var(--font-ui);
+    background: var(--cream);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
 }
 
 button {
@@ -16,11 +26,41 @@ button {
     font-family: inherit;
 }
 
-input, textarea {
+input, textarea, select {
     font-family: inherit;
 }
 
 a {
     color: inherit;
     text-decoration: none;
+}
+
+img {
+    max-width: 100%;
+    display: block;
+}
+
+@keyframes fade-up {
+    from {
+        opacity: 0;
+        transform: translateY(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes pulse-red {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(212, 0, 0, 0.35); }
+    50% { box-shadow: 0 0 0 10px rgba(212, 0, 0, 0); }
+}
+
+@keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
 }

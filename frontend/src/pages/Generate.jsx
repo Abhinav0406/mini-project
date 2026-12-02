@@ -1,9 +1,9 @@
-import { useState, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import axios from 'axios'
-import Navbar from '../components/Navbar'
-
-const API = 'http://localhost:3000'
+import gsap from 'gsap'
+import { API, authHeaders } from '../lib/api'
+import { clearDraft, loadDraft, saveDraft } from '../lib/draft'
 
 const styles = [
     { id: 'photorealistic', label: 'Photorealistic' },
@@ -16,100 +16,226 @@ const styles = [
 ]
 
 const aiModels = [
-    { id: 'fal-ai', label: 'fal.ai', desc: 'Fast, high quality (Flux)' },
+    { id: 'workers-ai', label: 'Cloudflare Workers AI', desc: 'Free daily Flux Schnell · same Cloudflare as R2' },
+    { id: 'fal-ai', label: 'fal.ai', desc: 'Fast, high quality (Flux Dev)' },
     { id: 'replicate', label: 'Replicate', desc: 'Wide model selection (Flux Schnell)' },
     { id: 'stability-ai', label: 'Stability AI', desc: 'Stable Diffusion XL' },
     { id: 'dall-e', label: 'DALL-E 3', desc: 'OpenAI, great for creative prompts' },
 ]
 
-function Generate() {
-    const [step, setStep] = useState(1)
+const generationModes = [
+    { id: 'on-model', label: 'On Model', desc: 'Product worn on a model' },
+    { id: 'background-change', label: 'Background Change', desc: 'Replace the scene background' },
+    { id: 'edit-angle', label: 'Edit Angle', desc: 'New camera angle, same product' },
+    { id: 'remove-objects', label: 'Remove Objects', desc: 'Clean unwanted objects' },
+    { id: 'add-brand-logo', label: 'Add Brand Logo', desc: 'Place logo in composition' },
+    { id: 'universal-prompt', label: 'Universal Prompt', desc: 'Freeform generation' },
+]
 
-    // step 1
+const progressStages = [
+    'Queued',
+    'Uploading context',
+    'Running model',
+    'Saving output',
+]
+
+function Generate() {
+    const location = useLocation()
+    const navigate = useNavigate()
+
     const [imageFile, setImageFile] = useState(null)
     const [imagePreview, setImagePreview] = useState(null)
     const [uploadedUrl, setUploadedUrl] = useState(null)
-    const [uploading, setUploading] = useState(false)
-    const fileInputRef = useRef()
 
-    // step 2
+    const [refFile, setRefFile] = useState(null)
+    const [refPreview, setRefPreview] = useState(null)
+    const [refUploadedUrl, setRefUploadedUrl] = useState(null)
+
     const [prompt, setPrompt] = useState("")
     const [selectedStyle, setSelectedStyle] = useState("photorealistic")
-    const [selectedModel, setSelectedModel] = useState("fal-ai")
+    const [selectedModel, setSelectedModel] = useState("workers-ai")
+    const [selectedMode, setSelectedMode] = useState("universal-prompt")
+    const [projectId, setProjectId] = useState("")
+    const [projects, setProjects] = useState([])
+    const [brandAssets, setBrandAssets] = useState([])
 
-    // step 3
+    const [phase, setPhase] = useState('edit') // edit | generating | result
+    const [progressIndex, setProgressIndex] = useState(0)
     const [jobId, setJobId] = useState(null)
-    const [pollInterval, setPollInterval] = useState(null)
-
-    // step 4
+    const [pollRef, setPollRef] = useState(null)
     const [outputUrl, setOutputUrl] = useState(null)
     const [genError, setGenError] = useState("")
+    const [uploading, setUploading] = useState(false)
+    const [draftRestored, setDraftRestored] = useState(false)
 
-    const navigate = useNavigate()
+    const fileInputRef = useRef()
+    const refInputRef = useRef()
+    const rootRef = useRef(null)
 
-    function handleFileSelect(e) {
-        const file = e.target.files[0]
-        if (!file) return
-        setImageFile(file)
-        setImagePreview(URL.createObjectURL(file))
-    }
-
-    function handleDrop(e) {
-        e.preventDefault()
-        const file = e.dataTransfer.files[0]
-        if (!file) return
-        setImageFile(file)
-        setImagePreview(URL.createObjectURL(file))
-    }
-
-    async function handleUploadAndNext() {
-        if (!imageFile) {
-            // skip upload — no reference image
-            setStep(2)
-            return
+    useEffect(() => {
+        loadExtras()
+        restoreDraftOrRegen()
+        return () => {
+            if (pollRef) clearInterval(pollRef)
         }
+    }, [])
 
-        setUploading(true)
-        try {
-            const token = localStorage.getItem('token')
-            const formData = new FormData()
-            formData.append('image', imageFile)
-
-            const res = await axios.post(`${API}/api/upload`, formData, {
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                    'Content-Type': 'multipart/form-data'
-                }
+    // GSAP: header + create-layout panel entrance
+    useLayoutEffect(() => {
+        const ctx = gsap.context(() => {
+            gsap.from('.workspace-header', {
+                y: 20, opacity: 0, duration: 0.6, ease: 'power3.out', delay: 0.05,
             })
-            setUploadedUrl(res.data.url)
-            setStep(2)
+            gsap.from('.create-layout > *', {
+                y: 30, opacity: 0, duration: 0.65, ease: 'power3.out',
+                stagger: 0.1, delay: 0.15,
+            })
+        }, rootRef)
+        return () => ctx.revert()
+    }, [])
+
+    // Re-animate panels when phase changes (edit → result → edit)
+    useEffect(() => {
+        gsap.from('.panel-card', {
+            y: 18, opacity: 0, duration: 0.45, ease: 'power3.out',
+            stagger: 0.08, clearProps: 'all',
+        })
+    }, [phase])
+
+    useEffect(() => {
+        if (phase !== 'edit') return
+        saveDraft({
+            prompt,
+            selectedStyle,
+            selectedModel,
+            selectedMode,
+            projectId,
+            uploadedUrl,
+            refUploadedUrl,
+            imagePreview: uploadedUrl ? imagePreview : null,
+            refPreview: refUploadedUrl ? refPreview : null,
+        })
+    }, [prompt, selectedStyle, selectedModel, selectedMode, projectId, uploadedUrl, refUploadedUrl, imagePreview, refPreview, phase])
+
+    useEffect(() => {
+        if (phase !== 'generating') return
+        setProgressIndex(0)
+        const timer = setInterval(() => {
+            setProgressIndex(i => (i < progressStages.length - 1 ? i + 1 : i))
+        }, 4000)
+        return () => clearInterval(timer)
+    }, [phase, jobId])
+
+    async function loadExtras() {
+        try {
+            const headers = authHeaders()
+            const [p, b] = await Promise.all([
+                axios.get(`${API}/api/projects`, { headers }).catch(() => ({ data: { projects: [] } })),
+                axios.get(`${API}/api/brand`, { headers }).catch(() => ({ data: { assets: [] } })),
+            ])
+            setProjects(p.data.projects || [])
+            setBrandAssets(b.data.assets || [])
         }
         catch (err) {
             console.log(err)
-            alert("upload failed: " + (err.response?.data?.mes || err.message))
         }
-        setUploading(false)
+    }
+
+    function restoreDraftOrRegen() {
+        const regen = location.state?.regenerate
+        if (regen) {
+            setPrompt(regen.prompt || "")
+            setSelectedStyle(regen.style && regen.style !== 'none' ? regen.style : 'photorealistic')
+            setSelectedModel(regen.ai_model || 'workers-ai')
+            setSelectedMode(regen.generation_mode || 'universal-prompt')
+            setProjectId(regen.project_id || "")
+            setUploadedUrl(regen.input_image_url || null)
+            setImagePreview(regen.input_image_url || null)
+            setRefUploadedUrl(regen.reference_image_url || null)
+            setRefPreview(regen.reference_image_url || null)
+            setPhase('edit')
+            setDraftRestored(true)
+            return
+        }
+
+        const draft = loadDraft()
+        if (!draft) return
+        setPrompt(draft.prompt || "")
+        setSelectedStyle(draft.selectedStyle || "photorealistic")
+        setSelectedModel(draft.selectedModel || "workers-ai")
+        setSelectedMode(draft.selectedMode || "universal-prompt")
+        setProjectId(draft.projectId || "")
+        setUploadedUrl(draft.uploadedUrl || null)
+        setImagePreview(draft.imagePreview || draft.uploadedUrl || null)
+        setRefUploadedUrl(draft.refUploadedUrl || null)
+        setRefPreview(draft.refPreview || draft.refUploadedUrl || null)
+        setDraftRestored(true)
+    }
+
+    function handleMainFile(file) {
+        if (!file) return
+        setImageFile(file)
+        setImagePreview(URL.createObjectURL(file))
+        setUploadedUrl(null)
+    }
+
+    function handleRefFile(file) {
+        if (!file) return
+        setRefFile(file)
+        setRefPreview(URL.createObjectURL(file))
+        setRefUploadedUrl(null)
+    }
+
+    async function ensureUploads() {
+        const headers = { ...authHeaders(), 'Content-Type': 'multipart/form-data' }
+        let mainUrl = uploadedUrl
+        let referenceUrl = refUploadedUrl
+
+        if (imageFile && !uploadedUrl) {
+            const formData = new FormData()
+            formData.append('image', imageFile)
+            const res = await axios.post(`${API}/api/upload`, formData, { headers })
+            mainUrl = res.data.url
+            setUploadedUrl(mainUrl)
+            setImagePreview(mainUrl)
+        }
+
+        if (refFile && !refUploadedUrl) {
+            const formData = new FormData()
+            formData.append('image', refFile)
+            const res = await axios.post(`${API}/api/upload`, formData, { headers })
+            referenceUrl = res.data.url
+            setRefUploadedUrl(referenceUrl)
+            setRefPreview(referenceUrl)
+        }
+
+        return { mainUrl, referenceUrl }
     }
 
     async function handleGenerate() {
         if (!prompt.trim()) {
-            alert("please enter a prompt")
+            setGenError("Enter a prompt before generating")
             return
         }
 
-        setStep(3)
         setGenError("")
+        setUploading(true)
+        setPhase('generating')
+        setOutputUrl(null)
 
         try {
-            const token = localStorage.getItem('token')
+            const { mainUrl, referenceUrl } = await ensureUploads()
+            setUploading(false)
+
             const res = await axios.post(`${API}/api/generate/start`, {
                 prompt: prompt.trim(),
                 style: selectedStyle,
                 ai_model: selectedModel,
-                input_image_url: uploadedUrl || null
-            }, {
-                headers: { Authorization: `Bearer ${token}` }
-            })
+                generation_mode: selectedMode,
+                project_id: projectId || null,
+                input_image_url: mainUrl || null,
+                reference_image_url: referenceUrl || null,
+            }, { headers: authHeaders() })
 
             const id = res.data.jobId
             setJobId(id)
@@ -117,389 +243,356 @@ function Generate() {
         }
         catch (err) {
             console.log(err)
-            setGenError(err.response?.data?.mes || "generation failed to start")
+            setUploading(false)
+            setGenError(err.response?.data?.mes || "Generation failed to start")
         }
     }
 
     function startPolling(id) {
+        if (pollRef) clearInterval(pollRef)
         const interval = setInterval(async () => {
             try {
-                const token = localStorage.getItem('token')
                 const res = await axios.get(`${API}/api/generate/status/${id}`, {
-                    headers: { Authorization: `Bearer ${token}` }
+                    headers: authHeaders()
                 })
-
                 const job = res.data.job
 
                 if (job.status === 'completed') {
                     clearInterval(interval)
+                    setPollRef(null)
                     setOutputUrl(job.output_url)
-                    setStep(4)
+                    setProgressIndex(progressStages.length - 1)
+                    setPhase('result')
                 }
                 else if (job.status === 'failed') {
                     clearInterval(interval)
-                    setGenError(job.error_message || "generation failed")
+                    setPollRef(null)
+                    setGenError(job.error_message || "Generation failed")
                 }
             }
             catch (err) {
                 console.log(err)
             }
         }, 3000)
-
-        setPollInterval(interval)
+        setPollRef(interval)
     }
 
     function handleDownload() {
         const a = document.createElement('a')
         a.href = outputUrl
-        a.download = `imagegen-${jobId}.png`
+        a.download = `imagine-that-${jobId}.png`
         a.target = '_blank'
         a.click()
     }
 
-    function handleReset() {
-        setStep(1)
+    function handleRegenerate() {
+        // keep all inputs — only clear result/error and run again
+        setOutputUrl(null)
+        setGenError("")
+        setJobId(null)
+        setPhase('edit')
+    }
+
+    function handleClearDraft() {
+        clearDraft()
         setImageFile(null)
         setImagePreview(null)
         setUploadedUrl(null)
+        setRefFile(null)
+        setRefPreview(null)
+        setRefUploadedUrl(null)
         setPrompt("")
         setSelectedStyle("photorealistic")
-        setSelectedModel("fal-ai")
-        setJobId(null)
+        setSelectedModel("workers-ai")
+        setSelectedMode("universal-prompt")
+        setProjectId("")
         setOutputUrl(null)
         setGenError("")
-        if (pollInterval) clearInterval(pollInterval)
+        setJobId(null)
+        setPhase('edit')
+        setDraftRestored(false)
+    }
+
+    function useBrandAsset(url) {
+        setRefUploadedUrl(url)
+        setRefPreview(url)
+        setRefFile(null)
     }
 
     return (
-        <div className="page">
-            <Navbar />
-
-            {/* step indicator */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '32px' }}>
-                {[1, 2, 3, 4].map(s => (
-                    <div key={s} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div style={{
-                            width: '28px',
-                            height: '28px',
-                            borderRadius: '50%',
-                            background: step >= s ? '#6c63ff' : '#2a2a2a',
-                            color: step >= s ? 'white' : '#555',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '13px',
-                            fontWeight: '600'
-                        }}>
-                            {s}
-                        </div>
-                        {s < 4 && <div style={{ width: '40px', height: '1px', background: step > s ? '#6c63ff' : '#2a2a2a' }} />}
-                    </div>
-                ))}
-                <span style={{ marginLeft: '8px', color: '#888', fontSize: '13px' }}>
-                    {step === 1 && "Upload Reference"}
-                    {step === 2 && "Prompt & Settings"}
-                    {step === 3 && "Generating"}
-                    {step === 4 && "Result"}
-                </span>
+        <div ref={rootRef}>
+            <div className="workspace-header">
+                <div>
+                    <h1>CREATE</h1>
+                    <p>Single image generation workspace</p>
+                </div>
+                <div className="header-actions">
+                    {draftRestored && phase === 'edit' && (
+                        <span className="draft-pill">Draft restored</span>
+                    )}
+                    <button className="btn-secondary" onClick={handleClearDraft}>Clear draft</button>
+                </div>
             </div>
 
-            {/* step 1 — upload */}
-            {step === 1 && (
-                <div style={{ maxWidth: '560px' }}>
-                    <h2 style={{ fontSize: '20px', marginBottom: '8px' }}>Upload a reference image</h2>
-                    <p style={{ color: '#666', fontSize: '14px', marginBottom: '24px' }}>
-                        Optional — skip if you want to generate from text only
-                    </p>
-
-                    <div
-                        onClick={() => fileInputRef.current.click()}
-                        onDrop={handleDrop}
-                        onDragOver={(e) => e.preventDefault()}
-                        style={{
-                            border: '2px dashed #333',
-                            borderRadius: '12px',
-                            padding: '40px',
-                            textAlign: 'center',
-                            cursor: 'pointer',
-                            background: '#111',
-                            marginBottom: '20px'
-                        }}
-                    >
-                        {imagePreview ? (
-                            <img src={imagePreview} alt="preview" style={{ maxHeight: '240px', maxWidth: '100%', borderRadius: '8px' }} />
-                        ) : (
-                            <>
-                                <div style={{ fontSize: '36px', marginBottom: '12px' }}>📁</div>
-                                <p style={{ color: '#888', fontSize: '14px' }}>Click to upload or drag & drop</p>
-                                <p style={{ color: '#555', fontSize: '12px', marginTop: '4px' }}>PNG, JPG, WEBP up to 10MB</p>
-                            </>
-                        )}
-                    </div>
-
-                    <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={handleFileSelect}
-                        style={{ display: 'none' }}
-                    />
-
-                    <div style={{ display: 'flex', gap: '12px' }}>
-                        <button
-                            onClick={() => { setImageFile(null); setImagePreview(null); setStep(2) }}
-                            style={{
-                                flex: 1,
-                                padding: '11px',
-                                background: 'transparent',
-                                color: '#888',
-                                border: '1px solid #333',
-                                borderRadius: '8px',
-                                fontSize: '14px'
-                            }}
-                        >
-                            Skip
-                        </button>
-                        <button
-                            onClick={handleUploadAndNext}
-                            disabled={uploading}
-                            style={{
-                                flex: 2,
-                                padding: '11px',
-                                background: '#6c63ff',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '8px',
-                                fontSize: '14px',
-                                fontWeight: '600'
-                            }}
-                        >
-                            {uploading ? "uploading..." : imageFile ? "Upload & Continue" : "Continue"}
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* step 2 — prompt + settings */}
-            {step === 2 && (
-                <div style={{ maxWidth: '640px' }}>
-                    <h2 style={{ fontSize: '20px', marginBottom: '24px' }}>Describe your image</h2>
-
-                    <div style={{ marginBottom: '28px' }}>
-                        <label style={{ display: 'block', fontSize: '13px', color: '#aaa', marginBottom: '8px' }}>Prompt</label>
-                        <textarea
-                            placeholder="a futuristic city at night with neon lights..."
-                            value={prompt}
-                            onChange={(e) => setPrompt(e.target.value)}
-                            rows={4}
-                            style={{
-                                width: '100%',
-                                padding: '12px 14px',
-                                background: '#111',
-                                border: '1px solid #333',
-                                borderRadius: '8px',
-                                color: '#f0f0f0',
-                                fontSize: '14px',
-                                resize: 'vertical',
-                                outline: 'none'
-                            }}
-                        />
-                    </div>
-
-                    <div style={{ marginBottom: '28px' }}>
-                        <label style={{ display: 'block', fontSize: '13px', color: '#aaa', marginBottom: '12px' }}>Style</label>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                            {styles.map(s => (
+            {phase === 'edit' && (
+                <div className="create-layout">
+                    <section className="create-main">
+                        <div className="panel-card">
+                            <h3>1. Upload image</h3>
+                            <div
+                                className="dropzone"
+                                onClick={() => fileInputRef.current.click()}
+                                onDrop={(e) => { e.preventDefault(); handleMainFile(e.dataTransfer.files[0]) }}
+                                onDragOver={(e) => e.preventDefault()}
+                            >
+                                {imagePreview ? (
+                                    <img src={imagePreview} alt="upload preview" />
+                                ) : (
+                                    <>
+                                        <div className="dropzone-icon">
+                                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                                                <path d="M12 16V4m0 0 4 4m-4-4L8 8" />
+                                                <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                                            </svg>
+                                        </div>
+                                        <p>Drop product image or click to upload</p>
+                                        <p className="hint">PNG, JPG, WEBP up to 10MB</p>
+                                    </>
+                                )}
+                            </div>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept="image/*"
+                                hidden
+                                onChange={(e) => handleMainFile(e.target.files[0])}
+                            />
+                            {imagePreview && (
                                 <button
-                                    key={s.id}
-                                    onClick={() => setSelectedStyle(s.id)}
-                                    style={{
-                                        padding: '7px 16px',
-                                        border: `1px solid ${selectedStyle === s.id ? '#6c63ff' : '#333'}`,
-                                        borderRadius: '999px',
-                                        background: selectedStyle === s.id ? '#1a1a3a' : 'transparent',
-                                        color: selectedStyle === s.id ? '#6c63ff' : '#888',
-                                        fontSize: '13px',
-                                        cursor: 'pointer'
+                                    className="btn-ghost"
+                                    onClick={() => {
+                                        setImageFile(null)
+                                        setImagePreview(null)
+                                        setUploadedUrl(null)
                                     }}
                                 >
-                                    {s.label}
+                                    Remove upload
                                 </button>
-                            ))}
+                            )}
                         </div>
-                    </div>
 
-                    <div style={{ marginBottom: '32px' }}>
-                        <label style={{ display: 'block', fontSize: '13px', color: '#aaa', marginBottom: '12px' }}>AI Model</label>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                            {aiModels.map(m => (
-                                <div
-                                    key={m.id}
-                                    onClick={() => setSelectedModel(m.id)}
-                                    style={{
-                                        padding: '14px 16px',
-                                        border: `1px solid ${selectedModel === m.id ? '#6c63ff' : '#2a2a2a'}`,
-                                        borderRadius: '10px',
-                                        background: selectedModel === m.id ? '#13132a' : '#111',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '12px'
-                                    }}
-                                >
-                                    <div style={{
-                                        width: '16px',
-                                        height: '16px',
-                                        borderRadius: '50%',
-                                        border: `2px solid ${selectedModel === m.id ? '#6c63ff' : '#444'}`,
-                                        background: selectedModel === m.id ? '#6c63ff' : 'transparent',
-                                        flexShrink: 0
-                                    }} />
-                                    <div>
-                                        <div style={{ fontSize: '14px', fontWeight: '600', color: '#f0f0f0' }}>{m.label}</div>
-                                        <div style={{ fontSize: '12px', color: '#666', marginTop: '2px' }}>{m.desc}</div>
+                        <div className="panel-card">
+                            <h3>2. Generation mode</h3>
+                            <div className="mode-grid">
+                                {generationModes.map(mode => (
+                                    <button
+                                        key={mode.id}
+                                        className={`mode-card${selectedMode === mode.id ? ' selected' : ''}`}
+                                        onClick={() => setSelectedMode(mode.id)}
+                                    >
+                                        <strong>{mode.label}</strong>
+                                        <span>{mode.desc}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="panel-card">
+                            <h3>3. Visual reference</h3>
+                            <div
+                                className="dropzone compact"
+                                onClick={() => refInputRef.current.click()}
+                                onDrop={(e) => { e.preventDefault(); handleRefFile(e.dataTransfer.files[0]) }}
+                                onDragOver={(e) => e.preventDefault()}
+                            >
+                                {refPreview ? (
+                                    <img src={refPreview} alt="reference" />
+                                ) : (
+                                    <>
+                                        <p>Optional reference image</p>
+                                        <p className="hint">Pose, lighting, or style guide</p>
+                                    </>
+                                )}
+                            </div>
+                            <input
+                                ref={refInputRef}
+                                type="file"
+                                accept="image/*"
+                                hidden
+                                onChange={(e) => handleRefFile(e.target.files[0])}
+                            />
+
+                            {brandAssets.length > 0 && (
+                                <div className="brand-quick">
+                                    <p className="field-label">Or use Brand Kit</p>
+                                    <div className="brand-quick-row">
+                                        {brandAssets.slice(0, 6).map(asset => (
+                                            <button
+                                                key={asset.id}
+                                                className="brand-thumb"
+                                                onClick={() => useBrandAsset(asset.url)}
+                                                title={asset.name}
+                                            >
+                                                <img src={asset.url} alt={asset.name} />
+                                            </button>
+                                        ))}
                                     </div>
                                 </div>
-                            ))}
+                            )}
                         </div>
-                    </div>
+                    </section>
 
-                    <div style={{ display: 'flex', gap: '12px' }}>
-                        <button
-                            onClick={() => setStep(1)}
-                            style={{
-                                padding: '11px 20px',
-                                background: 'transparent',
-                                color: '#888',
-                                border: '1px solid #333',
-                                borderRadius: '8px',
-                                fontSize: '14px'
-                            }}
-                        >
-                            Back
-                        </button>
-                        <button
-                            onClick={handleGenerate}
-                            style={{
-                                flex: 1,
-                                padding: '11px',
-                                background: '#6c63ff',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '8px',
-                                fontSize: '14px',
-                                fontWeight: '600'
-                            }}
-                        >
-                            Generate Image
-                        </button>
-                    </div>
-                </div>
-            )}
+                    <aside className="create-side">
+                        <div className="panel-card sticky-panel">
+                            <h3>4. Prompt & controls</h3>
 
-            {/* step 3 — generating */}
-            {step === 3 && (
-                <div style={{ maxWidth: '480px', textAlign: 'center', paddingTop: '60px' }}>
-                    <div style={{
-                        width: '64px',
-                        height: '64px',
-                        border: '3px solid #2a2a2a',
-                        borderTop: '3px solid #6c63ff',
-                        borderRadius: '50%',
-                        animation: 'spin 1s linear infinite',
-                        margin: '0 auto 24px'
-                    }} />
+                            <label className="field-label">Prompt</label>
+                            <textarea
+                                className="prompt-box"
+                                rows={5}
+                                placeholder="diamond tennis bracelet on marble, soft daylight..."
+                                value={prompt}
+                                onChange={(e) => setPrompt(e.target.value)}
+                            />
 
-                    <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
+                            <label className="field-label">Style</label>
+                            <div className="style-row">
+                                {styles.map(s => (
+                                    <button
+                                        key={s.id}
+                                        className={`style-chip${selectedStyle === s.id ? ' selected' : ''}`}
+                                        onClick={() => setSelectedStyle(s.id)}
+                                    >
+                                        {s.label}
+                                    </button>
+                                ))}
+                            </div>
 
-                    <h2 style={{ fontSize: '20px', marginBottom: '8px' }}>Generating your image</h2>
-                    <p style={{ color: '#666', fontSize: '14px' }}>
-                        This usually takes 15–60 seconds depending on the model
-                    </p>
+                            <label className="field-label">AI model</label>
+                            <div className="model-list">
+                                {aiModels.map(m => (
+                                    <div
+                                        key={m.id}
+                                        className={`model-option${selectedModel === m.id ? ' selected' : ''}`}
+                                        onClick={() => setSelectedModel(m.id)}
+                                    >
+                                        <div className="model-radio" />
+                                        <div>
+                                            <strong>{m.label}</strong>
+                                            <span>{m.desc}</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
 
-                    {genError && (
-                        <div style={{
-                            marginTop: '24px',
-                            background: '#2a1a1a',
-                            border: '1px solid #5a2020',
-                            color: '#ff6b6b',
-                            padding: '12px 16px',
-                            borderRadius: '8px',
-                            fontSize: '13px'
-                        }}>
-                            {genError}
-                            <button
-                                onClick={handleReset}
-                                style={{ display: 'block', margin: '10px auto 0', color: '#ff6b6b', background: 'none', border: 'none', fontSize: '13px', textDecoration: 'underline', cursor: 'pointer' }}
-                            >
-                                Try again
+                            {projects.length > 0 && (
+                                <>
+                                    <label className="field-label">Project</label>
+                                    <select
+                                        className="mini-select full"
+                                        value={projectId}
+                                        onChange={(e) => setProjectId(e.target.value)}
+                                    >
+                                        <option value="">No project</option>
+                                        {projects.map(p => (
+                                            <option key={p.id} value={p.id}>{p.name}</option>
+                                        ))}
+                                    </select>
+                                </>
+                            )}
+
+                            {genError && phase === 'edit' && (
+                                <div className="error-msg">{genError}</div>
+                            )}
+
+                            <button className="btn-primary full" onClick={handleGenerate}>
+                                Generate
                             </button>
                         </div>
+                    </aside>
+                </div>
+            )}
+
+            {phase === 'generating' && (
+                <div className="generating wide">
+                    <div className="spinner" />
+                    <h2>GENERATING</h2>
+                    <p>{uploading ? 'Uploading images...' : 'Working on your image'}</p>
+
+                    <div className="progress-track">
+                        {progressStages.map((stage, i) => (
+                            <div key={stage} className={`progress-step${i <= progressIndex ? ' on' : ''}`}>
+                                <span>{i + 1}</span>
+                                {stage}
+                            </div>
+                        ))}
+                    </div>
+
+                    {(imagePreview || refPreview) && (
+                        <div className="gen-previews">
+                            {imagePreview && (
+                                <div>
+                                    <p className="field-label">Source kept</p>
+                                    <img src={imagePreview} alt="source" />
+                                </div>
+                            )}
+                            {refPreview && (
+                                <div>
+                                    <p className="field-label">Reference kept</p>
+                                    <img src={refPreview} alt="reference" />
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {genError && (
+                        <div className="error-msg" style={{ marginTop: 24, textAlign: 'left', maxWidth: 520 }}>
+                            {genError}
+                            <div className="wizard-actions" style={{ marginTop: 12 }}>
+                                <button className="btn-primary" onClick={handleGenerate}>Retry same settings</button>
+                                <button className="btn-secondary" onClick={handleRegenerate}>Back to edit</button>
+                            </div>
+                        </div>
                     )}
                 </div>
             )}
 
-            {/* step 4 — result */}
-            {step === 4 && (
-                <div style={{ maxWidth: '640px' }}>
-                    <h2 style={{ fontSize: '20px', marginBottom: '8px' }}>Your image is ready</h2>
-                    <p style={{ color: '#666', fontSize: '14px', marginBottom: '24px' }}>
-                        Saved to My Designs automatically
-                    </p>
-
-                    {outputUrl && (
-                        <img
-                            src={outputUrl}
-                            alt="generated"
-                            style={{ width: '100%', borderRadius: '12px', display: 'block', marginBottom: '20px' }}
-                        />
-                    )}
-
-                    <div style={{ display: 'flex', gap: '12px' }}>
-                        <button
-                            onClick={handleDownload}
-                            style={{
-                                flex: 1,
-                                padding: '11px',
-                                background: '#6c63ff',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '8px',
-                                fontSize: '14px',
-                                fontWeight: '600'
-                            }}
-                        >
-                            Download
-                        </button>
-                        <button
-                            onClick={handleReset}
-                            style={{
-                                flex: 1,
-                                padding: '11px',
-                                background: 'transparent',
-                                color: '#888',
-                                border: '1px solid #333',
-                                borderRadius: '8px',
-                                fontSize: '14px'
-                            }}
-                        >
-                            Generate Again
-                        </button>
-                        <button
-                            onClick={() => navigate('/')}
-                            style={{
-                                flex: 1,
-                                padding: '11px',
-                                background: 'transparent',
-                                color: '#888',
-                                border: '1px solid #333',
-                                borderRadius: '8px',
-                                fontSize: '14px'
-                            }}
-                        >
-                            My Designs
-                        </button>
-                    </div>
+            {phase === 'result' && (
+                <div className="create-layout">
+                    <section className="create-main">
+                        <div className="panel-card">
+                            <h3>Generated result</h3>
+                            {outputUrl && <img className="result-image" src={outputUrl} alt="generated" />}
+                            <div className="wizard-actions">
+                                <button className="btn-primary" onClick={handleDownload}>Download</button>
+                                <button className="btn-secondary" onClick={handleGenerate}>Regenerate</button>
+                                <button className="btn-secondary" onClick={handleRegenerate}>Edit settings</button>
+                                <button className="btn-secondary" onClick={() => navigate('/')}>Home</button>
+                            </div>
+                        </div>
+                    </section>
+                    <aside className="create-side">
+                        <div className="panel-card">
+                            <h3>Compare</h3>
+                            {imagePreview ? (
+                                <div className="compare-grid stacked">
+                                    <div>
+                                        <p className="field-label">Original</p>
+                                        <img src={imagePreview} alt="original" />
+                                    </div>
+                                    <div>
+                                        <p className="field-label">Generated</p>
+                                        <img src={outputUrl} alt="generated" />
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="lead">No original upload for comparison</p>
+                            )}
+                            <p className="lead" style={{ marginTop: 16 }}>
+                                Mode: {selectedMode} · Model: {selectedModel}
+                            </p>
+                        </div>
+                    </aside>
                 </div>
             )}
         </div>

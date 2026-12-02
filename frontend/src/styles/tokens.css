@@ -1,0 +1,135 @@
+/*
+ * IMAGINE THAT — Design Tokens
+ * Stolen from: index.css :root + App.css raw values
+ * Single source of truth. Import this file once in main.jsx,
+ * then reference every value via var(--token-name).
+ *
+ * Token groups:
+ *   Color — Brand, Neutral, State
+ *   Typography — Families, Scale, Weight, Tracking
+ *   Spacing — Radius, Sidebar
+ *   Motion — Easings, Durations
+ *   Shadows
+ */
+
+/* ─────────────────────────────────────────────────────
+   COLOR — Brand
+   ───────────────────────────────────────────────────── */
+:root {
+    --brand-red:        #D40000;
+    --brand-red-hover:  #B80000;
+    --brand-red-dark:   #6a0000;   /* gradient deep stop — was hardcoded in App.css */
+    --brand-red-darker: #1a0000;   /* intro/auth visual gradient floor */
+    --brand-red-dark-2: #220000;   /* second gradient dark stop */
+    --cream:            #FFF6EE;
+    --ink:              #0B0B0B;
+    --white:            #FFFFFF;
+    --accent:           #FFE8EC;   /* soft red tint — hover bg, ghost btn */
+
+    /* ─────────────────────────────────────────────────────
+       COLOR — Neutral
+       ───────────────────────────────────────────────────── */
+    --muted:            #6B6B6B;   /* body copy, labels */
+    --muted-2:          #9A9A9A;   /* placeholder, secondary label */
+    --border:           #D9D9D9;   /* default border */
+    --border-hover:     #bbb;      /* input hover, was hardcoded in App.css */
+
+    /* ─────────────────────────────────────────────────────
+       COLOR — State (success / danger already covered by brand-red)
+       ───────────────────────────────────────────────────── */
+    --success:          #2E7D32;   /* was raw hex in App.css */
+    --success-bg:       #E8F5E9;   /* was raw hex in App.css */
+    --danger-border:    #F0C4C8;   /* btn-danger border — was raw */
+    --info-bg:          #F4EEE8;   /* was raw hex — warm neutral info bg */
+
+    /* ─────────────────────────────────────────────────────
+       TYPOGRAPHY
+       ───────────────────────────────────────────────────── */
+    --font-display:  'Bebas Neue', sans-serif;
+    --font-ui:       'Inter', system-ui, sans-serif;
+    --font-brand:    'Space Grotesk', system-ui, sans-serif;
+
+    /* Scale */
+    --text-xs:   11px;
+    --text-sm:   12px;
+    --text-base: 14px;
+    --text-md:   15px;
+    --text-lg:   16px;
+    --text-xl:   20px;
+    --text-2xl:  24px;
+    --text-3xl:  32px;
+
+    /* Weight */
+    --fw-regular: 400;
+    --fw-medium:  500;
+    --fw-semi:    600;
+    --fw-bold:    700;
+
+    /* Tracking */
+    --tracking-tight:  -0.02em;
+    --tracking-normal:  0;
+    --tracking-wide:    0.01em;
+    --tracking-wider:   0.04em;
+    --tracking-widest:  0.08em;
+
+    /* ─────────────────────────────────────────────────────
+       SPACING / LAYOUT
+       ───────────────────────────────────────────────────── */
+    --radius:    10px;
+    --radius-sm:  8px;
+    --radius-xs:  6px;
+    --radius-lg: 14px;
+    --radius-xl: 20px;
+    --sidebar-w: 240px;
+
+    /* ─────────────────────────────────────────────────────
+       MOTION — Durations
+       Sorted fast → slow. Use these instead of raw ms/s values.
+       ───────────────────────────────────────────────────── */
+    --dur-instant: 0.1s;
+    --dur-fast:    0.15s;   /* micro interactions — was 0.15s raw */
+    --dur-base:    0.18s;   /* default transitions — was 0.18s raw */
+    --dur-mid:     0.2s;    /* hover states — was 0.2s raw */
+    --dur-slow:    0.35s;   /* panel opens */
+    --dur-enter:   0.6s;    /* page entrance */
+    --dur-long:    0.85s;   /* GSAP reveal duration */
+
+    /* ─────────────────────────────────────────────────────
+       MOTION — Easings
+       Named after feel, not math. GSAP uses these as strings;
+       CSS transitions use them as var(--ease-*).
+       ───────────────────────────────────────────────────── */
+    --ease-default:  ease;
+    --ease-in-out:   ease-in-out;
+    --ease-out:      cubic-bezier(0.16, 1, 0.3, 1);     /* expo out — snappy exits */
+    --ease-spring:   cubic-bezier(0.34, 1.56, 0.64, 1); /* slight overshoot */
+    --ease-smooth:   cubic-bezier(0.4, 0, 0.2, 1);      /* material standard */
+    --ease-linear:   linear;
+
+    /* GSAP named equivalents (reference comments — use the string in gsap calls):
+       power3.out  → closest to --ease-out
+       power4.out  → more aggressive expo
+       power3.inOut → closest to --ease-smooth
+    */
+
+    /* ─────────────────────────────────────────────────────
+       SHADOWS
+       ───────────────────────────────────────────────────── */
+    --shadow-sm:  0 1px 3px rgba(11, 11, 11, 0.06);
+    --shadow-md:  0 4px 16px rgba(11, 11, 11, 0.08);
+    --shadow-lg:  0 8px 32px rgba(11, 11, 11, 0.12);
+    --shadow-xl:  0 16px 48px rgba(11, 11, 11, 0.16);
+    --shadow-red: 0 0 0 0 rgba(212, 0, 0, 0.35);  /* pulse-red base */
+
+    /* ─────────────────────────────────────────────────────
+       Z-INDEX SCALE
+       ───────────────────────────────────────────────────── */
+    --z-base:    1;
+    --z-raised:  10;
+    --z-dropdown: 100;
+    --z-sticky:  200;
+    --z-overlay: 300;
+    --z-modal:   400;
+    --z-toast:   500;
+    --z-cursor:  9999;
+}

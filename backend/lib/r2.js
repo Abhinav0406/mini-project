@@ -11,6 +11,12 @@ const r2 = new S3Client({
     }
 })
 
+function publicUrlForKey(key) {
+    const base = (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '')
+    const cleanKey = String(key).replace(/^\/+/, '')
+    return `${base}/${cleanKey}`
+}
+
 async function uploadToR2(buffer, key, contentType) {
     await r2.send(new PutObjectCommand({
         Bucket: process.env.R2_BUCKET_NAME,
@@ -18,7 +24,7 @@ async function uploadToR2(buffer, key, contentType) {
         Body: buffer,
         ContentType: contentType
     }))
-    return `${process.env.R2_PUBLIC_URL}/${key}`
+    return publicUrlForKey(key)
 }
 
 // download image from a url then upload to r2
@@ -28,10 +34,10 @@ async function downloadAndUploadToR2(imageUrl, key) {
     return await uploadToR2(buffer, key, 'image/png')
 }
 
-// for stability ai which returns base64
-async function base64ToR2(base64String, key) {
+// for Workers AI / Stability which return base64 (jpeg or png)
+async function base64ToR2(base64String, key, contentType = 'image/png') {
     const buffer = Buffer.from(base64String, 'base64')
-    return await uploadToR2(buffer, key, 'image/png')
+    return await uploadToR2(buffer, key, contentType)
 }
 
 module.exports = { uploadToR2, downloadAndUploadToR2, base64ToR2 }
